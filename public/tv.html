@@ -13,6 +13,7 @@
   #start { position: absolute; inset: 0; z-index: 20; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; text-align: center; }
   #startBtn { font: inherit; font-size: 36px; padding: 24px 64px; border: 3px solid #fff; background: #000; color: #fff; border-radius: 12px; cursor: pointer; }
   #startBtn:focus { background: #fff; color: #000; outline: none; }
+  #start .qr { width: 260px; height: 260px; }
 
   #idle { position: absolute; inset: 0; z-index: 10; background: #000; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; }
   #idle .qr { width: 300px; height: 300px; }
@@ -30,8 +31,10 @@
 <div id="player"></div>
 
 <div id="start">
-  <div style="font-size:28px">Karaoke TV</div>
+  <div style="font-size:40px">Scan to add songs</div>
+  <div class="qr" id="qrStart"></div>
   <button id="startBtn" autofocus>Start</button>
+  <div class="url">Press Start once to turn on sound</div>
 </div>
 
 <div id="idle">
@@ -172,6 +175,7 @@
   (async function init() {
     code = await ensureRoom();
     remoteUrl = location.origin + '/remote?room=' + code;
+    renderQr($('qrStart'));
     renderQr($('qrBig'));
     renderQr($('qrSmall'));
     $('startBtn').addEventListener('click', startPlayer);

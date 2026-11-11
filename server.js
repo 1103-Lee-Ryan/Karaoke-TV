@@ -226,7 +226,7 @@ function readBody(req) {
 }
 
 function serveStatic(p, res) {
-  if (p === '/') p = '/index.html';
+  if (p === '/') p = '/tv.html'; // the main address is the TV screen
   else if (p === '/tv' || p === '/remote') p += '.html';
   const file = path.normalize(path.join(PUBLIC_DIR, p));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); return res.end('Forbidden'); }

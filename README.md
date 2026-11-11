@@ -2,7 +2,7 @@
 
 TV screen (Fire Stick Silk browser or PC browser) plays YouTube. Phones join by QR code, search songs, and control the queue and volume.
 
-- `/tv` is the screen that plays video. It shows a QR code for phones to scan.
+- `/` (also `/tv`) is the screen that plays video. It shows a QR code for phones to scan.
 - `/remote?room=CODE` is the phone remote (what the QR opens).
 - No npm packages. Needs Node 18 or newer.
 
