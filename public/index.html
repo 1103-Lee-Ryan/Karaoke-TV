@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karaoke Controller</title>
+<style>
+  body { font: 18px system-ui, sans-serif; max-width: 520px; margin: 40px auto; padding: 0 16px; color: #111; }
+  a.btn, button { display: inline-block; font: inherit; padding: 12px 18px; border: 1px solid #111; border-radius: 8px; background: #fff; color: #111; text-decoration: none; }
+  input { font: inherit; padding: 12px; border: 1px solid #111; border-radius: 8px; width: 7em; text-transform: uppercase; }
+  .small { font-size: 14px; color: #555; }
+</style>
+</head>
+<body>
+  <h1>Karaoke Controller</h1>
+
+  <h3>TV screen</h3>
+  <p><a class="btn" href="/tv">Open TV screen</a></p>
+  <p class="small">Open this on the Fire Stick or PC browser. It keeps the same room next time. Use /tv?new=1 for a fresh room.</p>
+
+  <h3>Join with a code</h3>
+  <form action="/remote">
+    <input name="room" maxlength="5" placeholder="ABCDE" autocomplete="off" autocapitalize="characters">
+    <button>Join</button>
+  </form>
+  <p class="small">Or just scan the QR code on the TV.</p>
+</body>
+</html>

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karaoke TV</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: system-ui, sans-serif; overflow: hidden; }
+  #player { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .qr { background: #fff; padding: 6px; border-radius: 6px; }
+  .qr svg { width: 100%; height: 100%; display: block; }
+
+  #start { position: absolute; inset: 0; z-index: 20; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; text-align: center; }
+  #startBtn { font: inherit; font-size: 36px; padding: 24px 64px; border: 3px solid #fff; background: #000; color: #fff; border-radius: 12px; cursor: pointer; }
+  #startBtn:focus { background: #fff; color: #000; outline: none; }
+
+  #idle { position: absolute; inset: 0; z-index: 10; background: #000; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; }
+  #idle .qr { width: 300px; height: 300px; }
+  #idle h1 { margin: 0; font-size: 44px; font-weight: 600; }
+  .url { font-size: 22px; opacity: .8; }
+  .code { font-size: 28px; letter-spacing: 6px; font-weight: 700; }
+
+  #corner { position: absolute; right: 16px; bottom: 16px; z-index: 10; display: none; flex-direction: column; align-items: center; gap: 6px; background: rgba(0,0,0,.6); padding: 8px; border-radius: 8px; }
+  #corner .qr { width: 110px; height: 110px; padding: 4px; }
+  #corner .code { font-size: 16px; letter-spacing: 3px; }
+  #next { position: absolute; left: 16px; bottom: 16px; z-index: 10; max-width: 60%; background: rgba(0,0,0,.6); padding: 8px 12px; border-radius: 8px; font-size: 20px; display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<div id="player"></div>
+
+<div id="start">
+  <div style="font-size:28px">Karaoke TV</div>
+  <button id="startBtn" autofocus>Start</button>
+  <div class="url" id="startRoom"></div>
+</div>
+
+<div id="idle">
+  <h1>Scan to add songs</h1>
+  <div class="qr" id="qrBig"></div>
+  <div class="code" id="codeBig"></div>
+  <div class="url" id="urlBig"></div>
+</div>
+
+<div id="corner">
+  <div class="qr" id="qrSmall"></div>
+  <div class="code" id="codeSmall"></div>
+</div>
+<div id="next"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  let code = null;
+  let remoteUrl = '';
+  let state = null;
+  let player = null, ready = false;
+  let loaded = null;     // uid of the queue item currently loaded in the player
+  let endedUid = null;   // uid we already reported as ended (prevents replay)
+
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (_) {} return null; }
+
+  async function ensureRoom() {
+    let c = (params.get('room') || (params.get('new') ? '' : store('karaokeRoom')) || '').toUpperCase();
+    if (!/^[A-Z0-9]{5}$/.test(c)) {
+      const r = await fetch('/api/room', { method: 'POST' });
+      c = (await r.json()).code;
+    }
+    store('karaokeRoom', c);
+    history.replaceState(null, '', '/tv?room=' + c);
+    return c;
+  }
+
+  function renderQr(el) {
+    el.textContent = '';
+    try {
+      const qr = qrcode(0, 'M');
+      qr.addData(remoteUrl);
+      qr.make();
+      el.innerHTML = qr.createSvgTag(4, 0);
+    } catch (e) {
+      el.textContent = 'QR unavailable';
+    }
+  }
+
+  function send(action) {
+    return fetch('/api/room/' + code + '/action', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action),
+    }).catch(() => {});
+  }
+
+  function apply() {
+    if (!state) return;
+    const cur = state.queue[0];
+    const idle = !cur;
+    $('idle').style.display = idle ? 'flex' : 'none';
+    $('corner').style.display = idle ? 'none' : 'flex';
+    const nxt = state.queue[1];
+    $('next').style.display = nxt ? 'block' : 'none';
+    if (nxt) $('next').textContent = 'Next: ' + nxt.title;
+
+    if (!ready) return;
+    if (idle) {
+      if (loaded) { player.stopVideo(); loaded = null; endedUid = null; }
+      return;
+    }
+    if (cur.uid !== loaded) {
+      loaded = cur.uid;
+      endedUid = null;
+      player.loadVideoById(cur.videoId);
+    } else if (cur.uid !== endedUid) {
+      if (state.playing) player.playVideo(); else player.pauseVideo();
+    }
+    player.setVolume(state.volume);
+    if (state.muted) player.mute(); else player.unMute();
+  }
+
+  function connect() {
+    const es = new EventSource('/api/room/' + code + '/events?role=tv');
+    es.onmessage = (ev) => { state = JSON.parse(ev.data); apply(); };
+  }
+
+  window.onYouTubeIframeAPIReady = function () {
+    player = new YT.Player('player', {
+      width: '100%', height: '100%',
+      playerVars: { autoplay: 1, controls: 0, rel: 0, playsinline: 1, modestbranding: 1, iv_load_policy: 3, fs: 0, disablekb: 1 },
+      events: {
+        onReady: () => { ready = true; connect(); },
+        onStateChange: (e) => {
+          const cur = state && state.queue[0];
+          if (e.data === YT.PlayerState.ENDED && cur && cur.uid === loaded) {
+            endedUid = loaded;
+            send({ type: 'ended', uid: loaded });
+          }
+          if (e.data === YT.PlayerState.PLAYING && state && !state.playing) player.pauseVideo();
+        },
+        onError: () => { if (loaded) send({ type: 'error', uid: loaded }); },
+      },
+    });
+  };
+
+  function startPlayer() {
+    $('start').style.display = 'none';
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(s);
+  }
+
+  (async function init() {
+    code = await ensureRoom();
+    remoteUrl = location.origin + '/remote?room=' + code;
+    $('startRoom').textContent = 'Room ' + code;
+    $('codeBig').textContent = code;
+    $('codeSmall').textContent = code;
+    $('urlBig').textContent = location.host + '/remote';
+    renderQr($('qrBig'));
+    renderQr($('qrSmall'));
+    $('startBtn').addEventListener('click', startPlayer);
+    $('startBtn').focus();
+  })();
+})();
+</script>
+</body>
+</html>

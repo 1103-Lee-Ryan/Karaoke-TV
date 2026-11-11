@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karaoke Remote</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px system-ui, sans-serif; color: #111; background: #fff; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 12px; }
+  button { font: inherit; padding: 10px 14px; border: 1px solid #111; background: #fff; border-radius: 8px; color: #111; }
+  button:active { background: #eee; }
+  button:disabled { opacity: .35; }
+  input[type=text] { font: inherit; width: 100%; padding: 12px; border: 1px solid #111; border-radius: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .grow { flex: 1; min-width: 0; }
+  .small { font-size: 13px; color: #555; }
+  #top { display: flex; justify-content: space-between; margin-bottom: 8px; }
+  #notice { display: none; background: #fff3cd; border: 1px solid #c9a400; padding: 8px; border-radius: 8px; margin-bottom: 8px; }
+  #now { border: 1px solid #111; border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+  #nowTitle { font-weight: 600; margin-bottom: 8px; overflow-wrap: anywhere; }
+  #vol { width: 100%; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 10px; }
+  .tabs button { flex: 1; }
+  .tabs button.on { background: #111; color: #fff; }
+  #sugg { display: none; border: 1px solid #111; border-radius: 8px; margin-top: 4px; overflow: hidden; }
+  #sugg button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; border-bottom: 1px solid #ddd; padding: 12px; overflow-wrap: anywhere; }
+  #sugg button:last-child { border-bottom: 0; }
+  .item { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee; }
+  .item img { width: 96px; height: 54px; object-fit: cover; background: #ddd; flex: none; }
+  .item .t { font-size: 15px; overflow-wrap: anywhere; }
+  .item .c { font-size: 12px; color: #555; }
+  .num { width: 22px; flex: none; text-align: center; color: #555; }
+  .tag { font-size: 12px; font-weight: 700; }
+  #join { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div id="join">
+    <h2>Join a room</h2>
+    <p class="small">Enter the code shown on the TV.</p>
+    <form id="joinForm" class="row">
+      <input type="text" id="joinCode" maxlength="5" autocapitalize="characters" autocomplete="off" placeholder="ABCDE" class="grow">
+      <button>Join</button>
+    </form>
+  </div>
+
+  <div id="app" style="display:none">
+    <div id="top"><span id="roomLabel"></span><span id="status" class="small"></span></div>
+    <div id="notice"></div>
+
+    <div id="now">
+      <div id="nowTitle">Nothing playing</div>
+      <div class="row" style="margin-bottom:10px">
+        <button id="btnPlay" class="grow">Pause</button>
+        <button id="btnSkip" class="grow">Skip</button>
+        <button id="btnMute" class="grow">Mute</button>
+      </div>
+      <div class="row">
+        <span class="small">Vol</span>
+        <input type="range" id="vol" min="0" max="100" step="1" value="80">
+        <span id="volNum" class="small" style="width:28px;text-align:right">80</span>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button id="tabSearch" class="on">Search</button>
+      <button id="tabQueue">Queue (0)</button>
+    </div>
+
+    <div id="paneSearch">
+      <form id="searchForm" autocomplete="off">
+        <input type="text" id="q" placeholder="Search for a song" enterkeyhint="search">
+        <div id="sugg"></div>
+      </form>
+      <div id="results"></div>
+    </div>
+
+    <div id="paneQueue" style="display:none"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  function h(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const k in attrs || {}) {
+      const v = attrs[k];
+      if (k === 'onclick') e.onclick = v;
+      else if (k === 'class') e.className = v;
+      else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat()) e.append(kid);
+    return e;
+  }
+
+  const params = new URLSearchParams(location.search);
+  const code = (params.get('room') || '').toUpperCase();
+
+  // ---- join screen ----
+  if (!/^[A-Z0-9]{5}$/.test(code)) {
+    $('join').style.display = 'block';
+    $('joinForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const c = $('joinCode').value.trim().toUpperCase();
+      if (c) location.href = '/remote?room=' + encodeURIComponent(c);
+    });
+    return;
+  }
+  $('app').style.display = 'block';
+  $('roomLabel').textContent = 'Room ' + code;
+
+  let state = null;
+  let seenNoticeId = undefined;
+  let volTouchedAt = 0;
+
+  function act(action) {
+    return fetch('/api/room/' + code + '/action', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action),
+    }).then((r) => r.json()).then((j) => { if (j.error) showNotice(j.error); }).catch(() => showNotice('Network error'));
+  }
+
+  function showNotice(text) {
+    const n = $('notice');
+    n.textContent = text;
+    n.style.display = 'block';
+    clearTimeout(showNotice.t);
+    showNotice.t = setTimeout(() => { n.style.display = 'none'; }, 6000);
+  }
+
+  // ---- live connection ----
+  function connect() {
+    const es = new EventSource('/api/room/' + code + '/events?role=remote');
+    es.onmessage = (ev) => { onState(JSON.parse(ev.data)); };
+    es.onerror = () => {
+      $('status').textContent = 'Reconnecting…';
+      if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 3000); }
+    };
+  }
+
+  function onState(s) {
+    state = s;
+    if (seenNoticeId === undefined) seenNoticeId = s.notice ? s.notice.id : null;
+    else if (s.notice && s.notice.id !== seenNoticeId) { seenNoticeId = s.notice.id; showNotice(s.notice.text); }
+    render();
+  }
+
+  function render() {
+    const s = state;
+    $('status').textContent = s.tvConnected ? 'TV connected' : 'TV not connected';
+    const cur = s.queue[0];
+    $('nowTitle').textContent = cur ? cur.title : 'Nothing playing';
+    $('btnPlay').textContent = s.playing ? 'Pause' : 'Play';
+    $('btnPlay').disabled = !cur;
+    $('btnSkip').disabled = !cur;
+    $('btnMute').textContent = s.muted ? 'Unmute' : 'Mute';
+    if (Date.now() - volTouchedAt > 1000) $('vol').value = s.volume;
+    $('volNum').textContent = s.volume;
+    $('tabQueue').textContent = 'Queue (' + s.queue.length + ')';
+    renderQueue();
+  }
+
+  function renderQueue() {
+    const pane = $('paneQueue');
+    pane.textContent = '';
+    const q = state.queue;
+    if (!q.length) { pane.append(h('p', { class: 'small' }, 'Queue is empty. Search for a song to add one.')); return; }
+    q.forEach((song, i) => {
+      const row = h('div', { class: 'item' },
+        i === 0 ? h('span', { class: 'num tag' }, '▶') : h('span', { class: 'num' }, String(i)),
+        h('div', { class: 'grow' },
+          h('div', { class: 't' }, song.title),
+          h('div', { class: 'c' }, i === 0 ? 'Now playing' : song.channel)),
+        i > 0 ? h('button', { 'aria-label': 'Move up', disabled: i === 1, onclick: () => act({ type: 'move', uid: song.uid, to: i - 1 }) }, '↑') : '',
+        i > 0 ? h('button', { 'aria-label': 'Move down', disabled: i === q.length - 1, onclick: () => act({ type: 'move', uid: song.uid, to: i + 1 }) }, '↓') : '',
+        h('button', { 'aria-label': 'Remove', onclick: () => act({ type: 'remove', uid: song.uid }) }, '✕'));
+      pane.append(row);
+    });
+  }
+
+  // ---- controls ----
+  $('btnPlay').onclick = () => act({ type: 'toggle' });
+  $('btnSkip').onclick = () => { const cur = state && state.queue[0]; if (cur) act({ type: 'skip', uid: cur.uid }); };
+  $('btnMute').onclick = () => act({ type: 'mute' });
+  let volTimer = null;
+  $('vol').addEventListener('input', () => {
+    volTouchedAt = Date.now();
+    $('volNum').textContent = $('vol').value;
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => act({ type: 'volume', value: Number($('vol').value) }), 120);
+  });
+
+  // ---- tabs ----
+  function tab(which) {
+    $('paneSearch').style.display = which === 'search' ? 'block' : 'none';
+    $('paneQueue').style.display = which === 'queue' ? 'block' : 'none';
+    $('tabSearch').className = which === 'search' ? 'on' : '';
+    $('tabQueue').className = which === 'queue' ? 'on' : '';
+  }
+  $('tabSearch').onclick = () => tab('search');
+  $('tabQueue').onclick = () => tab('queue');
+
+  // ---- search ----
+  function options(q) {
+    const opts = [q];
+    if (!/karaoke/i.test(q)) opts.push(q + ' karaoke');
+    return opts;
+  }
+
+  function updateSuggestions() {
+    const q = $('q').value.trim();
+    const box = $('sugg');
+    box.textContent = '';
+    if (!q) { box.style.display = 'none'; return; }
+    options(q).forEach((text) => {
+      box.append(h('button', { type: 'button', onclick: () => { $('q').value = text; box.style.display = 'none'; doSearch(text); } }, text));
+    });
+    box.style.display = 'block';
+  }
+  $('q').addEventListener('input', updateSuggestions);
+  $('searchForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = $('q').value.trim();
+    if (!q) return;
+    $('sugg').style.display = 'none';
+    $('q').blur();
+    doSearch(q);
+  });
+
+  async function doSearch(q) {
+    const out = $('results');
+    out.textContent = '';
+    out.append(h('p', { class: 'small' }, 'Searching…'));
+    try {
+      const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+      const j = await r.json();
+      out.textContent = '';
+      if (!r.ok) { out.append(h('p', {}, 'Search failed: ' + (j.error || 'unknown error'))); return; }
+      if (!j.items.length) { out.append(h('p', { class: 'small' }, 'No results.')); return; }
+      j.items.forEach((v) => {
+        const btn = h('button', {}, 'Add');
+        btn.onclick = async () => {
+          btn.disabled = true; btn.textContent = 'Added ✓';
+          await act({ type: 'add', video: v });
+          setTimeout(() => { btn.disabled = false; btn.textContent = 'Add'; }, 2000);
+        };
+        out.append(h('div', { class: 'item' },
+          h('img', { src: v.thumb, alt: '', loading: 'lazy' }),
+          h('div', { class: 'grow' }, h('div', { class: 't' }, v.title), h('div', { class: 'c' }, v.channel)),
+          btn));
+      });
+    } catch (e) {
+      out.textContent = '';
+      out.append(h('p', {}, 'Search failed: network error'));
+    }
+  }
+
+  connect();
+})();
+</script>
+</body>
+</html>
