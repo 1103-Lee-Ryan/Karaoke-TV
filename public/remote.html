@@ -31,6 +31,7 @@
   .item .t { font-size: 15px; overflow-wrap: anywhere; }
   .item .c { font-size: 12px; color: #555; }
   .num { width: 22px; flex: none; text-align: center; color: #555; }
+  .item button { padding: 8px 10px; }
   .tag { font-size: 12px; font-weight: 700; }
   #join { display: none; }
 </style>
@@ -110,6 +111,7 @@
   let state = null;
   let seenNoticeId = undefined;
   let volTouchedAt = 0;
+  let addButtons = []; // [{ btn, videoId }] for the current search results
 
   function act(action) {
     return fetch('/api/room/' + code + '/action', {
@@ -157,6 +159,7 @@
     $('volNum').textContent = s.volume;
     $('tabQueue').textContent = 'Queue (' + s.queue.length + ')';
     renderQueue();
+    refreshAddButtons();
   }
 
   function renderQueue() {
@@ -170,10 +173,21 @@
         h('div', { class: 'grow' },
           h('div', { class: 't' }, song.title),
           h('div', { class: 'c' }, i === 0 ? 'Now playing' : song.channel)),
+        i > 0 ? h('button', { 'aria-label': 'Play next', disabled: i === 1, onclick: () => act({ type: 'move', uid: song.uid, to: 1 }) }, 'Next') : '',
         i > 0 ? h('button', { 'aria-label': 'Move up', disabled: i === 1, onclick: () => act({ type: 'move', uid: song.uid, to: i - 1 }) }, '↑') : '',
         i > 0 ? h('button', { 'aria-label': 'Move down', disabled: i === q.length - 1, onclick: () => act({ type: 'move', uid: song.uid, to: i + 1 }) }, '↓') : '',
         h('button', { 'aria-label': 'Remove', onclick: () => act({ type: 'remove', uid: song.uid }) }, '✕'));
       pane.append(row);
+    });
+  }
+
+  // Songs already in the queue show a disabled "In queue" button instead of "Add".
+  function refreshAddButtons() {
+    const queued = new Set(state ? state.queue.map((s) => s.videoId) : []);
+    addButtons.forEach(({ btn, videoId }) => {
+      const inQ = queued.has(videoId);
+      btn.disabled = inQ;
+      btn.textContent = inQ ? 'In queue' : 'Add';
     });
   }
 
@@ -230,6 +244,7 @@
 
   async function doSearch(q, pageToken, page) {
     page = page || 1;
+    addButtons = [];
     const out = $('results');
     out.textContent = '';
     out.append(h('p', { class: 'small' }, 'Searching…'));
@@ -241,16 +256,18 @@
       if (!j.items.length) { out.append(h('p', { class: 'small' }, 'No results.')); return; }
       j.items.forEach((v) => {
         const btn = h('button', {}, 'Add');
+        addButtons.push({ btn, videoId: v.videoId });
         btn.onclick = async () => {
-          btn.disabled = true; btn.textContent = 'Added ✓';
+          btn.disabled = true; // the live update flips it to "In queue"; a failed add re-enables it
           await act({ type: 'add', video: v });
-          setTimeout(() => { btn.disabled = false; btn.textContent = 'Add'; }, 2000);
+          refreshAddButtons();
         };
         out.append(h('div', { class: 'item' },
           h('img', { src: v.thumb, alt: '', loading: 'lazy' }),
           h('div', { class: 'grow' }, h('div', { class: 't' }, v.title), h('div', { class: 'c' }, v.channel)),
           btn));
       });
+      refreshAddButtons();
       out.append(h('div', { class: 'row', style: 'margin:12px 0' },
         h('button', { class: 'grow', disabled: !j.prev, onclick: () => doSearch(q, j.prev, page - 1) }, '← Previous'),
         h('span', { class: 'small' }, 'Page ' + page),

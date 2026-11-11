@@ -71,6 +71,7 @@ function applyAction(room, a) {
       const v = a.video || {};
       if (!/^[\w-]{11}$/.test(v.videoId || '')) return 'Bad video';
       if (q.length >= MAX_QUEUE) return 'Queue is full';
+      if (q.some((s) => s.videoId === v.videoId)) return 'Already in the queue';
       q.push({
         uid: crypto.randomBytes(6).toString('hex'),
         videoId: v.videoId,
@@ -163,7 +164,7 @@ async function searchYouTube(q, pageToken) {
   if (!API_KEY) throw new Error('Server is missing YOUTUBE_API_KEY');
   const key = q.toLowerCase() + '|' + (pageToken || '');
   const hit = searchCache.get(key);
-  if (hit && Date.now() - hit.t < 10 * 60 * 1000) return hit.result;
+  if (hit && Date.now() - hit.t < 24 * 60 * 60 * 1000) return hit.result; // 24h: karaoke results rarely change, quota is tight
 
   const u = new URL('https://www.googleapis.com/youtube/v3/search');
   const sp = new URLSearchParams({

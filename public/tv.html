@@ -23,7 +23,7 @@
   #corner { position: absolute; right: 16px; bottom: 16px; z-index: 10; display: none; flex-direction: column; align-items: center; gap: 6px; background: rgba(0,0,0,.6); padding: 8px; border-radius: 8px; }
   #corner .qr { width: 110px; height: 110px; padding: 4px; }
   #corner .code { font-size: 16px; letter-spacing: 3px; }
-  #next { position: absolute; left: 16px; bottom: 16px; z-index: 10; max-width: 60%; background: rgba(0,0,0,.6); padding: 8px 12px; border-radius: 8px; font-size: 20px; display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #next { position: absolute; top: 0; left: 0; right: 0; z-index: 10; background: rgba(0,0,0,.7); padding: 10px 24px; font-size: 24px; text-align: center; display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
@@ -87,6 +87,19 @@
     }).catch(() => {});
   }
 
+  // The "Up next" banner shows only during the last BANNER_SECONDS of the current song.
+  const BANNER_SECONDS = 20;
+  function updateBanner() {
+    let show = false;
+    if (ready && loaded && state && state.queue[1]) {
+      const dur = player.getDuration();
+      const t = player.getCurrentTime();
+      show = dur > 0 && dur - t <= BANNER_SECONDS;
+    }
+    $('next').style.display = show ? 'block' : 'none';
+  }
+  setInterval(updateBanner, 500);
+
   function apply() {
     if (!state) return;
     const cur = state.queue[0];
@@ -94,8 +107,8 @@
     $('idle').style.display = idle ? 'flex' : 'none';
     $('corner').style.display = idle ? 'none' : 'flex';
     const nxt = state.queue[1];
-    $('next').style.display = nxt ? 'block' : 'none';
-    if (nxt) $('next').textContent = 'Next: ' + nxt.title;
+    $('next').textContent = nxt ? 'Up next: ' + nxt.title : '';
+    updateBanner();
 
     if (!ready) return;
     if (idle) {
