@@ -32,19 +32,15 @@
 <div id="start">
   <div style="font-size:28px">Karaoke TV</div>
   <button id="startBtn" autofocus>Start</button>
-  <div class="url" id="startRoom"></div>
 </div>
 
 <div id="idle">
   <h1>Scan to add songs</h1>
   <div class="qr" id="qrBig"></div>
-  <div class="code" id="codeBig"></div>
-  <div class="url" id="urlBig"></div>
 </div>
 
 <div id="corner">
   <div class="qr" id="qrSmall"></div>
-  <div class="code" id="codeSmall"></div>
 </div>
 <div id="next"></div>
 
@@ -117,9 +113,21 @@
     if (state.muted) player.mute(); else player.unMute();
   }
 
+  // Seek requests arrive as state.seek = { id, uid, delta }; act only on a new id.
+  let lastSeekId;
+  function handleSeek(s) {
+    const k = s.seek;
+    if (lastSeekId === undefined) { lastSeekId = k ? k.id : 0; return; } // ignore stale seek on (re)connect
+    if (!k || k.id === lastSeekId) return;
+    lastSeekId = k.id;
+    if (ready && loaded && k.uid === loaded) {
+      player.seekTo(Math.max(0, player.getCurrentTime() + k.delta), true);
+    }
+  }
+
   function connect() {
     const es = new EventSource('/api/room/' + code + '/events?role=tv');
-    es.onmessage = (ev) => { state = JSON.parse(ev.data); apply(); };
+    es.onmessage = (ev) => { state = JSON.parse(ev.data); handleSeek(state); apply(); };
   }
 
   window.onYouTubeIframeAPIReady = function () {
@@ -151,10 +159,6 @@
   (async function init() {
     code = await ensureRoom();
     remoteUrl = location.origin + '/remote?room=' + code;
-    $('startRoom').textContent = 'Room ' + code;
-    $('codeBig').textContent = code;
-    $('codeSmall').textContent = code;
-    $('urlBig').textContent = location.host + '/remote';
     renderQr($('qrBig'));
     renderQr($('qrSmall'));
     $('startBtn').addEventListener('click', startPlayer);

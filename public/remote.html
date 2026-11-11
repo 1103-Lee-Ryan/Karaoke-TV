@@ -39,16 +39,12 @@
 <div class="wrap">
 
   <div id="join">
-    <h2>Join a room</h2>
-    <p class="small">Enter the code shown on the TV.</p>
-    <form id="joinForm" class="row">
-      <input type="text" id="joinCode" maxlength="5" autocapitalize="characters" autocomplete="off" placeholder="ABCDE" class="grow">
-      <button>Join</button>
-    </form>
+    <h2>Scan to join</h2>
+    <p class="small">Scan the QR code on the TV screen with your phone camera.</p>
   </div>
 
   <div id="app" style="display:none">
-    <div id="top"><span id="roomLabel"></span><span id="status" class="small"></span></div>
+    <div id="top"><span id="status" class="small"></span></div>
     <div id="notice"></div>
 
     <div id="now">
@@ -57,6 +53,10 @@
         <button id="btnPlay" class="grow">Pause</button>
         <button id="btnSkip" class="grow">Skip</button>
         <button id="btnMute" class="grow">Mute</button>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <button id="btnBack" class="grow">⏪ 5s</button>
+        <button id="btnFwd" class="grow">5s ⏩</button>
       </div>
       <div class="row">
         <span class="small">Vol</span>
@@ -103,15 +103,9 @@
   // ---- join screen ----
   if (!/^[A-Z0-9]{5}$/.test(code)) {
     $('join').style.display = 'block';
-    $('joinForm').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const c = $('joinCode').value.trim().toUpperCase();
-      if (c) location.href = '/remote?room=' + encodeURIComponent(c);
-    });
     return;
   }
   $('app').style.display = 'block';
-  $('roomLabel').textContent = 'Room ' + code;
 
   let state = null;
   let seenNoticeId = undefined;
@@ -156,6 +150,8 @@
     $('btnPlay').textContent = s.playing ? 'Pause' : 'Play';
     $('btnPlay').disabled = !cur;
     $('btnSkip').disabled = !cur;
+    $('btnBack').disabled = !cur;
+    $('btnFwd').disabled = !cur;
     $('btnMute').textContent = s.muted ? 'Unmute' : 'Mute';
     if (Date.now() - volTouchedAt > 1000) $('vol').value = s.volume;
     $('volNum').textContent = s.volume;
@@ -185,6 +181,8 @@
   $('btnPlay').onclick = () => act({ type: 'toggle' });
   $('btnSkip').onclick = () => { const cur = state && state.queue[0]; if (cur) act({ type: 'skip', uid: cur.uid }); };
   $('btnMute').onclick = () => act({ type: 'mute' });
+  $('btnBack').onclick = () => act({ type: 'seek', delta: -5 });
+  $('btnFwd').onclick = () => act({ type: 'seek', delta: 5 });
   let volTimer = null;
   $('vol').addEventListener('input', () => {
     volTouchedAt = Date.now();
@@ -230,12 +228,13 @@
     doSearch(q);
   });
 
-  async function doSearch(q) {
+  async function doSearch(q, pageToken, page) {
+    page = page || 1;
     const out = $('results');
     out.textContent = '';
     out.append(h('p', { class: 'small' }, 'Searching…'));
     try {
-      const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+      const r = await fetch('/api/search?q=' + encodeURIComponent(q) + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''));
       const j = await r.json();
       out.textContent = '';
       if (!r.ok) { out.append(h('p', {}, 'Search failed: ' + (j.error || 'unknown error'))); return; }
@@ -252,6 +251,11 @@
           h('div', { class: 'grow' }, h('div', { class: 't' }, v.title), h('div', { class: 'c' }, v.channel)),
           btn));
       });
+      out.append(h('div', { class: 'row', style: 'margin:12px 0' },
+        h('button', { class: 'grow', disabled: !j.prev, onclick: () => doSearch(q, j.prev, page - 1) }, '← Previous'),
+        h('span', { class: 'small' }, 'Page ' + page),
+        h('button', { class: 'grow', disabled: !j.next, onclick: () => doSearch(q, j.next, page + 1) }, 'Next →')));
+      if (pageToken) out.scrollIntoView({ block: 'start' });
     } catch (e) {
       out.textContent = '';
       out.append(h('p', {}, 'Search failed: network error'));

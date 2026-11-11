@@ -35,6 +35,7 @@ function getRoom(code, create) {
       volume: 80,
       muted: false,
       notice: null,
+      seek: null,         // { id, uid, delta } - TV seeks when id changes
       clients: new Set(),
       touched: Date.now(),
     };
@@ -53,6 +54,7 @@ function publicState(room) {
     volume: room.volume,
     muted: room.muted,
     notice: room.notice,
+    seek: room.seek,
     tvConnected: tvs > 0,
   };
 }
@@ -110,6 +112,16 @@ function applyAction(room, a) {
       room.playing = true;
       break;
     }
+    case 'seek': {
+      const d = Number(a.delta);
+      if (!q[0] || !Number.isFinite(d)) break;
+      room.seek = {
+        id: (room.seek ? room.seek.id : 0) + 1,
+        uid: q[0].uid,
+        delta: Math.max(-30, Math.min(30, d)),
+      };
+      break;
+    }
     case 'play':
       room.playing = !!a.value;
       break;
@@ -147,22 +159,24 @@ function decodeEntities(s) {
 }
 
 const searchCache = new Map();
-async function searchYouTube(q) {
+async function searchYouTube(q, pageToken) {
   if (!API_KEY) throw new Error('Server is missing YOUTUBE_API_KEY');
-  const key = q.toLowerCase();
+  const key = q.toLowerCase() + '|' + (pageToken || '');
   const hit = searchCache.get(key);
-  if (hit && Date.now() - hit.t < 10 * 60 * 1000) return hit.items;
+  if (hit && Date.now() - hit.t < 10 * 60 * 1000) return hit.result;
 
   const u = new URL('https://www.googleapis.com/youtube/v3/search');
-  u.search = new URLSearchParams({
+  const sp = new URLSearchParams({
     part: 'snippet',
     type: 'video',
     videoEmbeddable: 'true',
     videoSyndicated: 'true',
-    maxResults: '15',
+    maxResults: '10',
     q,
     key: API_KEY,
-  }).toString();
+  });
+  if (pageToken) sp.set('pageToken', pageToken);
+  u.search = sp.toString();
   const r = await fetch(u);
   const j = await r.json();
   if (!r.ok) throw new Error((j.error && j.error.message) || 'YouTube search failed');
@@ -174,9 +188,10 @@ async function searchYouTube(q) {
       channel: decodeEntities(it.snippet.channelTitle),
       thumb: (it.snippet.thumbnails.medium || it.snippet.thumbnails.default || {}).url || '',
     }));
+  const result = { items, next: j.nextPageToken || null, prev: j.prevPageToken || null };
   if (searchCache.size > 500) searchCache.clear();
-  searchCache.set(key, { t: Date.now(), items });
-  return items;
+  searchCache.set(key, { t: Date.now(), result });
+  return result;
 }
 
 // ---- HTTP plumbing ----
@@ -238,8 +253,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/search') {
       const q = (url.searchParams.get('q') || '').trim().slice(0, 150);
       if (!q) return send(res, 400, { error: 'Empty search' });
+      const token = url.searchParams.get('pageToken') || '';
+      if (token && !/^[\w-]{1,100}$/.test(token)) return send(res, 400, { error: 'Bad page token' });
       try {
-        return send(res, 200, { items: await searchYouTube(q) });
+        return send(res, 200, await searchYouTube(q, token));
       } catch (e) {
         return send(res, 502, { error: e.message });
       }

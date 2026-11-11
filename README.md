@@ -2,7 +2,7 @@
 
 TV screen (Fire Stick Silk browser or PC browser) plays YouTube. Phones join by QR code, search songs, and control the queue and volume.
 
-- `/tv` is the screen that plays video. It shows a QR code and a room code.
+- `/tv` is the screen that plays video. It shows a QR code for phones to scan.
 - `/remote?room=CODE` is the phone remote (what the QR opens).
 - No npm packages. Needs Node 18 or newer.
 
@@ -44,4 +44,4 @@ Open the Silk browser, go to `your-app.onrender.com/tv`, and press Select on Sta
 
 - Volume is the YouTube player's volume. It is multiplied by the TV or Fire Stick system volume, so set that to a comfortable max first.
 - Songs whose owners disabled embedding cannot play. The app skips them and shows a notice on the remotes. Search already filters for embeddable videos.
-- Anyone with the room code can control everything.
+- Anyone who scans the QR code (or has the remote link) can control everything.
