@@ -269,6 +269,8 @@
     pane.textContent = '';
     const q = state.queue;
     if (!q.length) { pane.append(h('p', { class: 'small' }, 'Queue is empty. Search for a song to add one.')); return; }
+    pane.append(h('div', { class: 'row', style: 'justify-content:flex-end;margin-bottom:4px' },
+      h('button', { onclick: () => { if (confirm('Clear the whole queue?')) act({ type: 'clear' }); } }, 'Clear queue')));
     q.forEach((song, i) => {
       const row = h('div', { class: 'item' },
         i === 0 ? h('span', { class: 'num tag' }, '▶') : h('span', { class: 'num' }, String(i)),
