@@ -33,20 +33,25 @@
   .num { width: 22px; flex: none; text-align: center; color: #555; }
   .item button { padding: 8px 10px; }
   .tag { font-size: 12px; font-weight: 700; }
-  #join { display: none; }
+  #taken { display: none; border: 1px solid #111; border-radius: 8px; padding: 14px; margin-bottom: 12px; }
+  #tvbox { display: none; border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; margin: 16px 0; }
+  #tvbox summary { cursor: pointer; font-size: 14px; }
+  #tvbox .row { margin-top: 8px; }
 </style>
 </head>
 <body>
 <div class="wrap">
 
-  <div id="join">
-    <h2>Scan to join</h2>
-    <p class="small">Scan the QR code on the TV screen with your phone camera.</p>
-  </div>
-
-  <div id="app" style="display:none">
+  <div id="app">
     <div id="top"><span id="status" class="small"></span></div>
     <div id="notice"></div>
+
+    <div id="taken">
+      <div style="margin-bottom:10px">Another phone is controlling the queue.</div>
+      <button id="btnTake">Take over</button>
+    </div>
+
+    <div id="main">
 
     <div id="now">
       <div id="nowTitle">Nothing playing</div>
@@ -80,6 +85,22 @@
     </div>
 
     <div id="paneQueue" style="display:none"></div>
+
+    <details id="tvbox">
+      <summary id="tvSummary">TV</summary>
+      <div id="tvLinked" style="display:none">
+        <div class="small" id="tvLinkedText"></div>
+        <div class="row"><button id="btnUnlink">Unlink SmartTube</button></div>
+      </div>
+      <div id="tvUnlinked">
+        <div class="small">Play songs ad-free on the Fire TV with SmartTube. In SmartTube open Settings &gt; Remote control, then enter the TV code here.</div>
+        <form id="pairForm" class="row" autocomplete="off">
+          <input type="text" id="pairCode" inputmode="numeric" placeholder="TV code" class="grow">
+          <button>Link</button>
+        </form>
+      </div>
+    </details>
+    </div>
   </div>
 </div>
 
@@ -99,14 +120,21 @@
   }
 
   const params = new URLSearchParams(location.search);
-  const code = (params.get('room') || '').toUpperCase();
+  const code = (params.get('room') || 'PARTY').toUpperCase();
 
-  // ---- join screen ----
-  if (!/^[A-Z0-9]{5}$/.test(code)) {
-    $('join').style.display = 'block';
-    return;
+  // Each phone has a random id. The first phone to open the page takes control of the queue;
+  // other phones can look but have to tap "Take over" to change anything.
+  function makeId() {
+    try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (_) {}
+    return ('p' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).padEnd(10, 'x');
   }
-  $('app').style.display = 'block';
+  let clientId = null;
+  try { clientId = localStorage.getItem('karaokeClient'); } catch (_) {}
+  if (!clientId || !/^[A-Za-z0-9_-]{8,64}$/.test(clientId)) {
+    clientId = makeId();
+    try { localStorage.setItem('karaokeClient', clientId); } catch (_) {}
+  }
+  let claiming = false;
 
   let state = null;
   let seenNoticeId = undefined;
@@ -115,8 +143,10 @@
 
   function act(action) {
     return fetch('/api/room/' + code + '/action', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action),
-    }).then((r) => r.json()).then((j) => { if (j.error) showNotice(j.error); }).catch(() => showNotice('Network error'));
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ clientId: clientId }, action)),
+    }).then((r) => r.json()).then((j) => { if (j.error) showNotice(j.error); return j; })
+      .catch(() => { showNotice('Network error'); return {}; });
   }
 
   function showNotice(text) {
@@ -129,7 +159,7 @@
 
   // ---- live connection ----
   function connect() {
-    const es = new EventSource('/api/room/' + code + '/events?role=remote');
+    const es = new EventSource('/api/room/' + code + '/events?role=remote&client=' + encodeURIComponent(clientId));
     es.onmessage = (ev) => { onState(JSON.parse(ev.data)); };
     es.onerror = () => {
       $('status').textContent = 'Reconnecting…';
@@ -139,6 +169,7 @@
 
   function onState(s) {
     state = s;
+    if (!s.hasController && !claiming) { claiming = true; act({ type: 'claim' }).then(() => { claiming = false; }); }
     if (seenNoticeId === undefined) seenNoticeId = s.notice ? s.notice.id : null;
     else if (s.notice && s.notice.id !== seenNoticeId) { seenNoticeId = s.notice.id; showNotice(s.notice.text); }
     render();
@@ -146,7 +177,22 @@
 
   function render() {
     const s = state;
-    $('status').textContent = s.tvConnected ? 'TV connected' : 'TV not connected';
+    const st = s.smarttube || {};
+    const lockedOut = s.hasController && !s.isController;
+    $('taken').style.display = lockedOut ? 'block' : 'none';
+    $('main').style.display = lockedOut ? 'none' : 'block';
+    if (st.linked) {
+      const names = { connected: 'connected', connecting: 'connecting…', reconnecting: 'reconnecting…' };
+      $('status').textContent = 'SmartTube: ' + (names[st.status] || st.status) +
+        (st.error && st.status !== 'connected' ? ' (' + st.error + ')' : '');
+    } else {
+      $('status').textContent = s.tvConnected ? 'TV connected' : 'TV not connected';
+    }
+    $('tvbox').style.display = st.available ? 'block' : 'none';
+    $('tvLinked').style.display = st.linked ? 'block' : 'none';
+    $('tvUnlinked').style.display = st.linked ? 'none' : 'block';
+    $('tvLinkedText').textContent = 'SmartTube is linked (' + (st.status || '') + ').';
+    $('tvSummary').textContent = st.linked ? 'TV: SmartTube' : 'TV: link SmartTube';
     const cur = s.queue[0];
     $('nowTitle').textContent = cur ? cur.title : 'Nothing playing';
     $('btnPlay').textContent = s.playing ? 'Pause' : 'Play';
@@ -197,6 +243,16 @@
   $('btnMute').onclick = () => act({ type: 'mute' });
   $('btnBack').onclick = () => act({ type: 'seek', delta: -5 });
   $('btnFwd').onclick = () => act({ type: 'seek', delta: 5 });
+  $('btnTake').onclick = () => act({ type: 'takeover' });
+  $('pairForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button');
+    btn.disabled = true; btn.textContent = 'Linking…';
+    const j = await act({ type: 'tv_pair', code: $('pairCode').value });
+    btn.disabled = false; btn.textContent = 'Link';
+    if (j && j.ok) { $('pairCode').value = ''; showNotice('SmartTube linked.'); }
+  });
+  $('btnUnlink').onclick = () => { if (confirm('Unlink SmartTube?')) act({ type: 'tv_unpair' }); };
   let volTimer = null;
   $('vol').addEventListener('input', () => {
     volTouchedAt = Date.now();

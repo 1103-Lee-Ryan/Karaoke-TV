@@ -1,60 +1,82 @@
 # Karaoke Controller
 
-TV screen (Fire Stick Silk browser or PC browser) plays YouTube. Phones join by QR code, search songs, and control the queue and volume.
+A phone remote for karaoke. You search YouTube on your phone and build a queue. The songs play on the
+Fire TV through **SmartTube** (no ads), or in a browser tab if SmartTube isn't linked.
 
-- `/` (also `/tv`) is the screen that plays video. It shows a QR code for phones to scan.
-- `/remote?room=CODE` is the phone remote (what the QR opens).
-- No npm packages. Needs Node 18 or newer.
+- `/` (or `/remote`) is the phone remote. One phone is in control at a time.
+- `/tv` is an optional browser TV screen. It plays the queue in a browser tab (YouTube's embedded player, with ads) and shows a QR code.
+- Needs Python 3.9+. The web server uses only the standard library. SmartTube support needs `pyytlounge` (see `requirements.txt`).
 
 ## 1. Get a YouTube API key (free)
 
 1. Go to https://console.cloud.google.com and create a project.
 2. APIs & Services > Library > enable "YouTube Data API v3".
-3. APIs & Services > Credentials > Create credentials > API key.
-4. Optional: restrict the key to YouTube Data API v3.
+3. APIs & Services > Credentials > Create credentials > API key. Restrict it to the YouTube Data API v3.
 
-The free quota is 10,000 units per day and each search costs 100, so about 100 searches per day. Results are cached for 24 hours to save quota. If you outgrow it, Google has a quota-extension request form for the YouTube Data API.
+The free quota is about 100 searches a day (10,000 units, 100 per search). Results are cached for 24 hours.
 
-## 2. Test on your PC
+## 2. Run it on your PC
 
 ```
-YOUTUBE_API_KEY=your_key node server.js
+pip install -r requirements.txt
+set YOUTUBE_API_KEY=your_key        (PowerShell: $env:YOUTUBE_API_KEY="your_key")
+python server.py
 ```
-(Windows PowerShell: `$env:YOUTUBE_API_KEY="your_key"; node server.js`)
+Open http://localhost:3000. Phones on the same Wi-Fi can use `http://<your PC's IP>:3000`.
 
-Open http://localhost:3000/tv, press Start, then open the remote link in another tab. The QR code will point at localhost, so phones only work once it is hosted.
+## 3. Host it on Render
 
-## 3. Host it (so phones and the Fire Stick can reach it)
+Render chooses the runtime when a service is created, so make a **new** Web Service for the repo (and delete the old Node one):
 
-Any Node host works. On Render (render.com):
+1. New > Web Service > pick the repo. Language: **Python 3**.
+2. Build command: `pip install -r requirements.txt`. Start command: `python server.py`.
+3. Environment variable: `YOUTUBE_API_KEY` = your key. (If the build complains about the Python version, add `PYTHON_VERSION` = `3.12`.)
+4. Deploy, then open `https://your-app.onrender.com` on your phone. Bookmark it.
 
-1. Put this folder in a GitHub repo.
-2. New > Web Service > pick the repo.
-3. Build command: leave blank (or `npm install`). Start command: `node server.js`.
-4. Environment variable: `YOUTUBE_API_KEY` = your key.
-5. Deploy, then open `https://your-app.onrender.com/tv`.
+In the repo, remove the old Node files: `git rm server.js package.json`.
 
-Free Render services sleep after about 15 minutes idle, so the first load can take a minute. Open the TV page a few minutes before the party. Room state is kept in memory, so a server restart empties the queue (the TV reconnects on its own).
+## 4. Link SmartTube (once)
 
-## Fire Stick
+1. Open SmartTube on the Fire TV. Settings > Remote control shows a TV code.
+2. On the phone, open the site, expand **TV: link SmartTube** at the bottom, type the code, tap Link. The status line should say "SmartTube: connected".
+3. In SmartTube's own settings on the TV, turn **autoplay off**. This can't be done from here.
 
-Open the Silk browser, go to `your-app.onrender.com/tv`, and press Select on Start (browsers need one click before they allow sound). Bookmark the page.
+SmartTube has to be open on the Fire TV. The server can't launch it.
+
+The login is stored in `smarttube_auth.json`. On Render's free plan the disk is wiped on every restart or deploy, so you'd have to enter the TV code again. To avoid that, copy the contents of a working `smarttube_auth.json` (the pairing test script creates one) into an environment variable named `SMARTTUBE_AUTH`. Treat it like a password, since it can control your TV. If `SMARTTUBE_AUTH` is set, "Unlink" only lasts until the next restart.
+
+## One phone in control
+
+The first phone to open the page takes control. Other phones see "Another phone is controlling the queue" and a **Take over** button. Searching never needs control, but queue changes, volume and linking do.
+
+## How songs change on SmartTube
+
+SmartTube sends no "song ended" signal, and its autoplay starts a random video about 3 seconds after a song ends. So the server:
+
+1. starts the next song slightly **before** the current one ends, using the length and position SmartTube reports;
+2. switches to the next song if an unexpected video shows up anyway, or if SmartTube reports "stopped" near the end;
+3. pauses the TV at the end of the last song so nothing random plays;
+4. reconnects by itself if the link drops, and resends a song that never started (after 3 tries it skips it and tells the phone).
+
+Tuning (environment variables):
+
+- `SWITCH_LEAD_SECONDS` (default 3.5): how early the next song is sent. Measured start delays on a real Fire TV were 2.7 to 5.3 seconds. The server log has lines like "the TV started the song 3.1s after the command". Set the value close to that number. Too high cuts the end of songs, and too low leaves a short gap.
+- `FINAL_LEAD_SECONDS` (default 0.7): how early the TV is paused after the last song.
+- `CUTOVER=0`: turns the timer off (the fallbacks above still work).
+- `START_TIMEOUT_SECONDS` (default 12): how long to wait for a song to start before resending it.
 
 ## Keep the free Render service awake
 
-Free Render services sleep after about 15 minutes without traffic. A free uptime monitor pings the app so it stays up during a party:
+Free Render services sleep after about 15 minutes without traffic. A free uptime monitor keeps the app up:
 
 1. Make a free account at uptimerobot.com.
 2. Add New Monitor > Monitor Type: HTTP(s).
-3. URL: `https://your-app.onrender.com/healthz`
-4. Monitoring interval: 5 minutes (the free plan's shortest). Create the monitor.
+3. URL: `https://your-app.onrender.com/healthz`, interval 5 minutes. Create the monitor.
 
-`/healthz` answers any request with "ok". Check Render's current free-tier hour limits if you plan to leave it on around the clock. The queue lives in memory, so it still resets if the service restarts or you deploy a new version.
+The queue lives in memory, so it resets if the service restarts.
 
 ## Notes
 
-- A song already in the queue can't be added again. Its Add button reads "In queue".
-
-- Volume is the YouTube player's volume. It is multiplied by the TV or Fire Stick system volume, so set that to a comfortable max first.
-- Songs whose owners disabled embedding cannot play. The app skips them and shows a notice on the remotes. Search already filters for embeddable videos.
-- Anyone who scans the QR code (or has the remote link) can control everything.
+- This uses YouTube's TV-code protocol, which Google doesn't document. It could stop working without warning. SmartTube is a third-party app, not endorsed by YouTube.
+- In SmartTube mode songs play through the real YouTube player, so videos that block embedding should play too. In browser mode they are skipped.
+- A song already in the queue can't be added again.
