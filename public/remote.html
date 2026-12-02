@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>Karaoke Remote</title>
 <style>
   * { box-sizing: border-box; }
@@ -37,6 +37,32 @@
   #tvbox { display: none; border: 1px solid #ddd; border-radius: 8px; padding: 8px 10px; margin: 16px 0; }
   #tvbox summary { cursor: pointer; font-size: 14px; }
   #tvbox .row { margin-top: 8px; }
+
+  /* Layout: one column (phone, portrait). Two columns on wide landscape screens (tablet, PC). */
+  #cols { display: flex; flex-direction: column; }
+  #left { display: contents; }
+  #now { order: 1; }
+  #tabsArea { order: 2; }
+  #tvbox { order: 3; }
+  #tabsHead { position: sticky; top: 0; z-index: 5; background: #fff; padding: 2px 0 8px; }
+  #searchForm { position: sticky; top: 56px; z-index: 4; background: #fff; padding-bottom: 4px; }
+  #sugBar { margin-bottom: 8px; }
+  #sugBar button { flex: 1; }
+  #sugBar button.on { background: #111; color: #fff; }
+  @media (min-width: 700px) and (orientation: landscape) {
+    .wrap { max-width: none; height: var(--vh, 100vh); padding: 10px 14px; display: flex; flex-direction: column; overflow: hidden; }
+    #app, #main { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+    #top { margin-bottom: 4px; }
+    #main[style*="none"] { display: none !important; }
+    #cols { display: grid; grid-template-columns: minmax(300px, 36%) 1fr; grid-template-rows: minmax(0, 1fr) auto; gap: 8px 16px; flex: 1; min-height: 0; }
+    #left { display: block; overflow-y: auto; min-height: 0; padding-right: 4px; grid-column: 1; grid-row: 1; }
+    #tabsArea { grid-column: 2; grid-row: 1 / span 2; }
+    #tvbox { grid-column: 1; grid-row: 2; margin: 0; }
+    #now { margin-bottom: 0; }
+    #tabsArea { overflow-y: auto; min-height: 0; padding-right: 4px; -webkit-overflow-scrolling: touch; }
+    #searchForm { top: 56px; }
+    .item img { width: 120px; height: 68px; }
+  }
 </style>
 </head>
 <body>
@@ -52,6 +78,8 @@
     </div>
 
     <div id="main">
+    <div id="cols">
+    <div id="left">
 
     <div id="now">
       <div id="nowTitle">Nothing playing</div>
@@ -71,9 +99,15 @@
       </div>
     </div>
 
-    <div class="tabs">
+    </div><!-- /left (the TV box is moved in below) -->
+
+    <div id="tabsArea">
+    <div id="tabsHead">
+    <div class="tabs" style="margin-bottom:0">
       <button id="tabSearch" class="on">Search</button>
       <button id="tabQueue">Queue (0)</button>
+      <button id="tabSuggest">Suggested</button>
+    </div>
     </div>
 
     <div id="paneSearch">
@@ -85,6 +119,15 @@
     </div>
 
     <div id="paneQueue" style="display:none"></div>
+
+    <div id="paneSuggest" style="display:none">
+      <div class="row" id="sugBar">
+        <button id="btnLike">Like current song</button>
+        <button id="btnPopular">Popular karaoke</button>
+      </div>
+      <div id="sugResults"></div>
+    </div>
+    </div><!-- /tabsArea -->
 
     <details id="tvbox">
       <summary id="tvSummary">TV</summary>
@@ -100,6 +143,7 @@
         </form>
       </div>
     </details>
+    </div><!-- /cols -->
     </div>
   </div>
 </div>
@@ -118,6 +162,18 @@
     for (const kid of kids.flat()) e.append(kid);
     return e;
   }
+
+  // The on-screen keyboard shrinks the visible height; keep the layout exactly that tall so the
+  // search box and results stay on screen instead of scrolling out of view.
+  function setVh() {
+    const vv = window.visualViewport;
+    const hgt = Math.round(vv ? vv.height : window.innerHeight);
+    document.documentElement.style.setProperty('--vh', hgt + 'px');
+  }
+  setVh();
+  window.addEventListener('resize', setVh);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', setVh);
+  window.addEventListener('orientationchange', () => setTimeout(setVh, 300));
 
   const params = new URLSearchParams(location.search);
   const code = (params.get('room') || 'PARTY').toUpperCase();
@@ -213,6 +269,8 @@
     pane.textContent = '';
     const q = state.queue;
     if (!q.length) { pane.append(h('p', { class: 'small' }, 'Queue is empty. Search for a song to add one.')); return; }
+    pane.append(h('div', { class: 'row', style: 'justify-content:flex-end;margin-bottom:4px' },
+      h('button', { onclick: () => { if (confirm('Clear the whole queue?')) act({ type: 'clear' }); } }, 'Clear queue')));
     q.forEach((song, i) => {
       const row = h('div', { class: 'item' },
         i === 0 ? h('span', { class: 'num tag' }, '▶') : h('span', { class: 'num' }, String(i)),
@@ -265,11 +323,44 @@
   function tab(which) {
     $('paneSearch').style.display = which === 'search' ? 'block' : 'none';
     $('paneQueue').style.display = which === 'queue' ? 'block' : 'none';
+    $('paneSuggest').style.display = which === 'suggest' ? 'block' : 'none';
     $('tabSearch').className = which === 'search' ? 'on' : '';
     $('tabQueue').className = which === 'queue' ? 'on' : '';
+    $('tabSuggest').className = which === 'suggest' ? 'on' : '';
+    if (which === 'suggest') openSuggest();
   }
   $('tabSearch').onclick = () => tab('search');
   $('tabQueue').onclick = () => tab('queue');
+  $('tabSuggest').onclick = () => tab('suggest');
+
+  // ---- suggestions ----
+  // YouTube's official API has no "recommended for your account" or "related videos" any more,
+  // so suggestions come from a search seeded by the current song (or a popular-karaoke search).
+  // Nothing loads until this tab is opened, to save the daily search quota.
+  function seedFrom(title) {
+    return String(title || '')
+      .replace(/[\(\[][^\)\]]*[\)\]]/g, ' ')
+      .split('|')[0]
+      .replace(/\b(karaoke|version|instrumental|lyrics?|with|sing[- ]?along|backing|track|official|hd|4k|no vocals)\b/ig, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  let sugMode = null;
+  function loadSuggestions(mode) {
+    sugMode = mode;
+    $('btnLike').className = mode === 'like' ? 'on' : '';
+    $('btnPopular').className = mode === 'popular' ? 'on' : '';
+    const q = mode === 'like'
+      ? seedFrom(state && state.queue[0] && state.queue[0].title) + ' karaoke similar songs'
+      : 'most popular karaoke songs';
+    doSearch(q, undefined, 1, $('sugResults'));
+  }
+  function openSuggest() {
+    const cur = state && state.queue[0];
+    $('btnLike').disabled = !cur;
+    if (!sugMode || (sugMode === 'like' && !cur)) loadSuggestions(cur ? 'like' : 'popular');
+  }
+  $('btnLike').onclick = () => loadSuggestions('like');
+  $('btnPopular').onclick = () => loadSuggestions('popular');
 
   // ---- search ----
   function options(q) {
@@ -298,10 +389,10 @@
     doSearch(q);
   });
 
-  async function doSearch(q, pageToken, page) {
+  async function doSearch(q, pageToken, page, outEl) {
     page = page || 1;
-    addButtons = [];
-    const out = $('results');
+    const out = outEl || $('results');
+    addButtons = addButtons.filter((x) => !out.contains(x.btn));
     out.textContent = '';
     out.append(h('p', { class: 'small' }, 'Searching…'));
     try {
@@ -325,9 +416,9 @@
       });
       refreshAddButtons();
       out.append(h('div', { class: 'row', style: 'margin:12px 0' },
-        h('button', { class: 'grow', disabled: !j.prev, onclick: () => doSearch(q, j.prev, page - 1) }, '← Previous'),
+        h('button', { class: 'grow', disabled: !j.prev, onclick: () => doSearch(q, j.prev, page - 1, out) }, '← Previous'),
         h('span', { class: 'small' }, 'Page ' + page),
-        h('button', { class: 'grow', disabled: !j.next, onclick: () => doSearch(q, j.next, page + 1) }, 'Next →')));
+        h('button', { class: 'grow', disabled: !j.next, onclick: () => doSearch(q, j.next, page + 1, out) }, 'Next →')));
       if (pageToken) out.scrollIntoView({ block: 'start' });
     } catch (e) {
       out.textContent = '';

@@ -34,6 +34,7 @@ SWITCH_LEAD = float(os.environ.get('SWITCH_LEAD_SECONDS', '3.5'))    # send the 
 FINAL_LEAD = float(os.environ.get('FINAL_LEAD_SECONDS', '0.7'))      # after the LAST song: pause this long before its end
 CUTOVER = os.environ.get('CUTOVER', '1') != '0'                       # CUTOVER=0 turns the timer off (for testing)
 START_TIMEOUT = float(os.environ.get('START_TIMEOUT_SECONDS', '12'))  # resend a song that never started on the TV
+HOLD_AFTER_DOWN = float(os.environ.get('HOLD_AFTER_DOWN_SECONDS', '300'))  # link down this long: don't auto-play the old queue on return
 END_WINDOW = 15.0                                                      # "near the end" for the fallback checks, seconds
 
 BUFFERING, PLAYING, PAUSED, STARTING, STOPPED, AD = 0, 1, 2, 3, -1, 1081
@@ -83,6 +84,8 @@ class SmartTube:
         self.stack = None
         self.linked = False
         self.connected = False
+        self.down_since = self._now()   # when the link was last lost
+        self.hold_uid = None            # queue head that waits for the Play button after a long gap
         self.status = 'unlinked'        # unlinked | connecting | connected | reconnecting
         self.error = None
         self._task = None
@@ -272,6 +275,7 @@ class SmartTube:
                     self.error = (str(e) or e.__class__.__name__)[:200]
                     log.warning('SmartTube connection problem: %s', self.error)
                 self.connected = False
+                self.down_since = self._now()
                 await self._close_api()
                 if not self.linked:
                     break
@@ -287,6 +291,19 @@ class SmartTube:
     def _after_connect(self):
         self._replay = False
         self.last_want = None
+        room = self.app.room
+        q = room['queue']
+        gap = self._now() - self.down_since if self.down_since is not None else 0
+        if q and (self.loaded_uid is None or gap > HOLD_AFTER_DOWN):
+            # Songs left over from earlier (the TV app was closed, or this is a fresh link). Don't start
+            # them by surprise: wait until someone presses Play.
+            self._reset_play()
+            self._cancel_timer()
+            self._cancel_watchdog()
+            self.hold_uid = q[0]['uid']
+            room['playing'] = False
+            room['notice'] = {'id': int(time.time() * 1000),
+                              'text': 'The queue from earlier is waiting. Press Play to start it, or clear it in the Queue tab.'}
         if self.loaded_uid is not None:
             # A song was playing when the link dropped. If it should have ended meanwhile, move on.
             pos, dur = self.position_now(), self.duration
@@ -355,6 +372,9 @@ class SmartTube:
                 self._cancel_watchdog()
                 await self._cmd(self.api.pause(), 'pause (queue empty)')
         elif head['uid'] != self.loaded_uid:
+            if self.hold_uid == head['uid'] and not room['playing']:
+                return                      # leftover queue: wait for Play
+            self.hold_uid = None
             self.attempts = 0
             await self._play_head(head)
         elif self._replay:

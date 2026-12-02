@@ -65,6 +65,12 @@ Tuning (environment variables):
 - `CUTOVER=0`: turns the timer off (the fallbacks above still work).
 - `START_TIMEOUT_SECONDS` (default 12): how long to wait for a song to start before resending it.
 
+## Old queue on startup
+
+- A queue left over from earlier does not start by itself. When SmartTube links or reconnects after the TV app was closed for more than 5 minutes (`HOLD_AFTER_DOWN_SECONDS`, default 300), the queue waits and the phone shows a notice. Press Play to start it.
+- A queue nobody has touched for 30 minutes (`QUEUE_IDLE_MINUTES`) and that isn't playing is cleared automatically.
+- The Queue tab has a **Clear queue** button.
+
 ## Keep the free Render service awake
 
 Free Render services sleep after about 15 minutes without traffic. A free uptime monitor keeps the app up:

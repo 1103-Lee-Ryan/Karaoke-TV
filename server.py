@@ -33,6 +33,7 @@ AUTH_FILE = os.environ.get('SMARTTUBE_AUTH_FILE', 'smarttube_auth.json')
 PUBLIC_DIR = (Path(__file__).resolve().parent / 'public').resolve()
 ROOM_CODE = 'PARTY'                 # one room: the phone and the TV page both use it by default
 MAX_QUEUE = 200
+QUEUE_IDLE = float(os.environ.get('QUEUE_IDLE_MINUTES', '30')) * 60   # an untouched, not-playing queue is cleared after this long
 SEARCH_TTL = 24 * 60 * 60
 
 VIDEO_RE = re.compile(r'[A-Za-z0-9_-]{11}')
@@ -59,6 +60,7 @@ def new_room():
         'volume': 80,
         'muted': False,
         'notice': None,
+        'touched': time.time(), # last time anyone changed the queue
         'seek': None,           # {id, uid, delta}: the browser TV page seeks when id changes
         'controller': None,     # client id of the one phone in control
     }
@@ -68,7 +70,11 @@ def apply_action(room, a, internal=False):
     """Change the queue/playback state. Returns an error string, or None on success."""
     q = room['queue']
     t = a.get('type')
-    if t == 'add':
+    room['touched'] = time.time()
+    if t == 'clear':
+        q.clear()
+        room['playing'] = True
+    elif t == 'add':
         v = a.get('video')
         v = v if isinstance(v, dict) else {}
         vid = v.get('videoId')
@@ -201,9 +207,28 @@ class App:
 
     async def pinger(self):
         while True:
-            await asyncio.sleep(20)
+            await asyncio.sleep(min(20.0, max(1.0, QUEUE_IDLE / 3)))
             for c in list(self.clients):
                 self._send(c, ': ping\n\n')
+            self.expire_idle_queue()
+
+    def expire_idle_queue(self):
+        """Forget an old queue nobody has touched, so it doesn't start playing by surprise later."""
+        r = self.room
+        if not r['queue'] or time.time() - r['touched'] < QUEUE_IDLE:
+            return
+        d = self.driver
+        if d and d.linked:
+            active = d.connected and d.started and r['playing']   # a very long song is not "idle"
+        else:
+            active = r['playing'] and any(c.role == 'tv' for c in self.clients)
+        if active:
+            return
+        log.info('queue untouched for %d minutes and not playing; clearing it', QUEUE_IDLE // 60)
+        apply_action(r, {'type': 'clear'}, True)
+        self.broadcast()
+        if d:
+            d.kick()
 
     # ---------------------------------------------------------------- actions
     def _control(self, t, cid):
